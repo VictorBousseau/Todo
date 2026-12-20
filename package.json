@@ -1,17 +1,17 @@
 {
   "name": "todo-overlay",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Todo list overlay toujours au premier plan avec rappels système",
   "main": "src/main/main.js",
   "scripts": {
     "dev": "concurrently -k -n Vite,Electron -c cyan,green \"vite\" \"wait-on http://localhost:5173 && electron . --no-sandbox\"",
     "build": "vite build",
-    "dist": "vite build && electron-builder",
-    "dist:win": "vite build && electron-builder --win --x64",
-    "dist:win:zip": "vite build && electron-builder --win zip --x64"
+    "test": "node --test",
+    "dist": "vite build && electron-builder --publish never",
+    "dist:win": "vite build && electron-builder --win --x64 --publish never",
+    "dist:win:zip": "vite build && electron-builder --win zip --x64 --publish never"
   },
   "dependencies": {
-    "auto-launch": "^5.0.6",
     "electron-store": "^8.2.0",
     "uuid": "^9.0.1"
   },
@@ -44,10 +44,20 @@
     },
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "zip",  "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
-      "icon": "assets/icon.ico",
+      "icon": "assets/icon.png",
       "signAndEditExecutable": false
     },
     "nsis": {

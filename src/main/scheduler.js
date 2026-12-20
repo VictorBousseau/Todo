@@ -1,165 +1,119 @@
-// Planificateur de rappels — tourne entièrement dans le process main
-// Utilise des setTimeout précis + une vérification minutaire de rattrapage
+// Planificateur de rappels — tourne entièrement dans le process main.
+// Un setTimeout par tâche (rappels des 24 h à venir) + une replanification complète
+// toutes les heures et au réveil du PC : l'appli peut rester ouverte des jours, et les
+// timers dérivent pendant la veille. La logique de calcul est dans rappels.js.
 
-const { Notification, BrowserWindow } = require('electron')
+const { app, Notification, BrowserWindow, powerMonitor } = require('electron')
 const store = require('./store')
+const { afficherFenetre } = require('./ecrans')
+const { planification, etatApresEnvoi, construireToastXml } = require('./rappels')
 
-// Map id → setTimeout handle pour pouvoir annuler
-const timers = new Map()
+const INTERVALLE_REPLANIFICATION = 60 * 60_000
 
-/**
- * Planifie (ou replanifie) les rappels pour toutes les tâches actives.
- * À appeler au démarrage et après chaque modification de tâche.
- */
+const timers = new Map()          // id tâche → setTimeout
+const notifications = new Map()   // id tâche → Notification (référence gardée, sinon le GC perd les clics)
+let initialise = false
+
+const fenetre = () => BrowserWindow.getAllWindows()[0]
+const informerRenderer = (taches) => fenetre()?.webContents.send('taches:mises-a-jour', taches)
+
+/** Annule le rappel programmé d'une tâche. */
+function annulerTache(id) {
+  clearTimeout(timers.get(id))
+  timers.delete(id)
+}
+
+/** Planifie (ou replanifie) le prochain rappel d'une tâche. */
+function planifierTache(tache, maintenant = Date.now()) {
+  annulerTache(tache.id)
+  const p = planification(tache, maintenant)
+  if (p.type === 'maintenant') {
+    envoyerNotification(tache.id)
+  } else if (p.type === 'plus-tard') {
+    timers.set(tache.id, setTimeout(() => {
+      timers.delete(tache.id)
+      envoyerNotification(tache.id)
+    }, p.delai))
+  }
+}
+
+/** Repart de zéro : replanifie toutes les tâches depuis le store. */
+function replanifierTout() {
+  for (const id of [...timers.keys()]) annulerTache(id)
+  const maintenant = Date.now()
+  for (const tache of store.get('taches')) planifierTache(tache, maintenant)
+}
+
+/** À appeler une fois au démarrage (après app.whenReady). */
 function initialiserScheduler() {
-  // Annule tous les timers existants
-  for (const handle of timers.values()) clearTimeout(handle)
-  timers.clear()
+  replanifierTout()
+  if (initialise) return
+  initialise = true
+  setInterval(replanifierTout, INTERVALLE_REPLANIFICATION)
+  powerMonitor.on('resume', replanifierTout)
+}
+
+function texteEcheance(iso) {
+  if (!iso) return 'Rappel de tâche'
+  const d = new Date(iso)
+  const heure = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+  if (d.toDateString() === new Date().toDateString()) return `Échéance : ${heure}`
+  return `Échéance : ${d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} ${heure}`
+}
+
+/** Affiche la notification système d'une tâche. */
+function afficherNotification(tache) {
+  const titre = `⏰ ${tache.titre}`
+  const corps = texteEcheance(tache.echeance)
+  const simple = { title: titre, body: corps, timeoutType: 'never' }
+
+  let options
+  if (process.platform === 'win32') {
+    // Boutons de snooze : uniquement dans l'appli installée, car ils passent par le
+    // protocole todo-overlay:// qui n'est enregistré qu'en version packagée (cf. main.js)
+    options = app.isPackaged ? { toastXml: construireToastXml({ id: tache.id, titre, corps }) } : simple
+  } else {
+    options = { ...simple, actions: [{ type: 'button', text: 'Snooze 10 min' }] }   // macOS
+  }
+
+  const notif = new Notification(options)
+  notif.on('click', () => afficherFenetre(fenetre()))
+  notif.on('action', (_, index) => { if (index === 0) snoozeTache(tache.id, 10) })
+  notif.on('failed', (_, erreur) => {
+    console.error('Notification refusée par Windows :', erreur)
+    // Repli sur une notification simple plutôt que de perdre le rappel
+    if (options.toastXml) new Notification(simple).show()
+  })
+  notifications.set(tache.id, notif)
+  notif.show()
+}
+
+/** Envoie le rappel d'une tâche (relue depuis le store) et met à jour son état. */
+function envoyerNotification(id) {
+  const taches = store.get('taches')
+  const tache = taches.find((t) => t.id === id)
+  if (!tache || tache.termine || tache.archive) return
 
   const maintenant = Date.now()
-  const taches = store.get('taches')
+  if (Notification.isSupported()) afficherNotification(tache)
 
-  for (const tache of taches) {
-    if (tache.termine || tache.archive || !tache.echeance) continue
-    planifierTache(tache, maintenant)
-  }
-
-  // Vérifie aussi les rappels manqués (app était fermée)
-  verifierRappelsManques(taches, maintenant)
+  Object.assign(tache, etatApresEnvoi(tache, maintenant))
+  store.set('taches', taches)
+  informerRenderer(taches)
+  planifierTache(tache, maintenant)   // un autre rappel peut rester dû (ex. rappel normal après un snooze)
 }
 
-/**
- * Planifie le timer pour une tâche donnée.
- * Gère le rappel anticipé (rappelMinutes) ET le snooze.
- */
-function planifierTache(tache, maintenant = Date.now()) {
-  // Annule l'éventuel timer précédent pour cette tâche
-  if (timers.has(tache.id)) {
-    clearTimeout(timers.get(tache.id))
-    timers.delete(tache.id)
-  }
-
-  const heureEcheance = new Date(tache.echeance).getTime()
-
-  // Calcule l'heure de déclenchement : anticipé ou exacte
-  let heureDeclenchement
-  if (tache.snoozeJusqua) {
-    heureDeclenchement = new Date(tache.snoozeJusqua).getTime()
-  } else if (tache.rappelMinutes && !tache.notifEnvoyee) {
-    heureDeclenchement = heureEcheance - tache.rappelMinutes * 60_000
-  } else if (!tache.notifEnvoyee) {
-    heureDeclenchement = heureEcheance
-  } else {
-    return // notif déjà envoyée, rien à faire
-  }
-
-  const delai = heureDeclenchement - maintenant
-
-  // Ignore les déclenchements trop dans le futur (> 24h) — ils seront
-  // replanifiés au prochain lancement de l'app pour éviter les dérives
-  if (delai > 24 * 60 * 60_000) return
-
-  if (delai <= 0) {
-    // Déjà passé → notif immédiate si pertinent (< 1h de retard)
-    if (maintenant - heureDeclenchement < 60 * 60_000) {
-      envoyerNotification(tache)
-    }
-    return
-  }
-
-  const handle = setTimeout(() => {
-    // Re-lit depuis le store pour avoir les données fraîches
-    const taches = store.get('taches')
-    const tacheFraiche = taches.find(t => t.id === tache.id)
-    if (!tacheFraiche || tacheFraiche.termine || tacheFraiche.archive) return
-    envoyerNotification(tacheFraiche)
-  }, delai)
-
-  timers.set(tache.id, handle)
-}
-
-/**
- * Envoie la notification système et marque la tâche.
- */
-function envoyerNotification(tache) {
-  if (!Notification.isSupported()) return
-
-  const echeanceStr = tache.echeance
-    ? new Date(tache.echeance).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-    : ''
-
-  const notif = new Notification({
-    title: `⏰ ${tache.titre}`,
-    body: echeanceStr ? `Échéance : ${echeanceStr}` : 'Rappel de tâche',
-    urgency: 'critical',
-    timeoutType: 'never',
-    actions: [{ type: 'button', text: 'Snooze 10 min' }],
-  })
-
-  notif.on('click', () => {
-    // Ramène l'overlay au premier plan
-    const win = BrowserWindow.getAllWindows()[0]
-    if (win) {
-      win.setAlwaysOnTop(true, 'screen-saver')
-      win.show()
-      win.focus()
-    }
-  })
-
-  notif.on('action', (_, index) => {
-    if (index === 0) snoozeTache(tache.id, 10)
-  })
-
-  notif.show()
-
-  // Marque la tâche comme notifiée (snooze est séparé)
-  const taches = store.get('taches')
-  const idx = taches.findIndex(t => t.id === tache.id)
-  if (idx !== -1) {
-    taches[idx].notifEnvoyee = true
-    taches[idx].snoozeJusqua = null
-    store.set('taches', taches)
-    // Informe le renderer
-    const win = BrowserWindow.getAllWindows()[0]
-    if (win) win.webContents.send('taches:mises-a-jour', taches)
-  }
-}
-
-/**
- * Reporte une tâche de `minutes` minutes et replanifie.
- */
+/** Reporte le rappel d'une tâche de `minutes` minutes. */
 function snoozeTache(id, minutes) {
   const taches = store.get('taches')
-  const idx = taches.findIndex(t => t.id === id)
-  if (idx === -1) return
+  const tache = taches.find((t) => t.id === id)
+  if (!tache) return taches
 
-  const snoozeJusqua = new Date(Date.now() + minutes * 60_000).toISOString()
-  taches[idx].snoozeJusqua = snoozeJusqua
-  taches[idx].notifEnvoyee = false
+  tache.snoozeJusqua = new Date(Date.now() + minutes * 60_000).toISOString()
   store.set('taches', taches)
-
-  planifierTache(taches[idx])
-
-  const win = BrowserWindow.getAllWindows()[0]
-  if (win) win.webContents.send('taches:mises-a-jour', taches)
+  planifierTache(tache)
+  informerRenderer(taches)
+  return taches
 }
 
-/**
- * Vérifie au démarrage les rappels manqués (app était fermée).
- * Notifie immédiatement si l'échéance est dans la dernière heure.
- */
-function verifierRappelsManques(taches, maintenant) {
-  for (const tache of taches) {
-    if (tache.termine || tache.archive || !tache.echeance || tache.notifEnvoyee) continue
-
-    const heureEcheance = new Date(tache.echeance).getTime()
-    const retard = maintenant - heureEcheance
-
-    // Manqué depuis moins de 1h → notif de rattrapage
-    if (retard > 0 && retard < 60 * 60_000) {
-      setTimeout(() => envoyerNotification(tache), 3000) // légère pause au démarrage
-    }
-  }
-}
-
-module.exports = { initialiserScheduler, planifierTache, snoozeTache }
+module.exports = { initialiserScheduler, planifierTache, annulerTache, snoozeTache }

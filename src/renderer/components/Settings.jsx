@@ -1,19 +1,6 @@
-import { useState, useEffect } from 'react'
-
-export default function Settings({ onFermer }) {
-  const [params, setParams] = useState(null)
-
-  useEffect(() => {
-    window.electronAPI.getParametres().then(setParams)
-  }, [])
-
-  if (!params) return null
-
-  const mettre = async (champ, valeur) => {
-    const nouveaux = { ...params, [champ]: valeur }
-    setParams(nouveaux)
-    await window.electronAPI.modifierParametres({ [champ]: valeur })
-  }
+// Paramètres : l'état vit dans App, qui l'applique immédiatement (thème, opacité…)
+export default function Settings({ parametres, onModifier, onFermer }) {
+  const mettre = (champ, valeur) => onModifier({ [champ]: valeur })
 
   return (
     <div className="settings">
@@ -27,17 +14,17 @@ export default function Settings({ onFermer }) {
         <div className="settings__slider-wrap">
           <input
             type="range" min="0.3" max="1" step="0.05"
-            value={params.opacite}
+            value={parametres.opacite}
             onChange={(e) => mettre('opacite', parseFloat(e.target.value))}
           />
-          <span>{Math.round(params.opacite * 100)}%</span>
+          <span>{Math.round(parametres.opacite * 100)}%</span>
         </div>
       </label>
 
       <label className="settings__row">
         <span>Thème</span>
         <select
-          value={params.theme}
+          value={parametres.theme}
           onChange={(e) => mettre('theme', e.target.value)}
         >
           <option value="sombre">Sombre</option>
@@ -48,7 +35,7 @@ export default function Settings({ onFermer }) {
       <label className="settings__row">
         <span>Rappel par défaut</span>
         <select
-          value={params.rappelDefautMinutes ?? ''}
+          value={parametres.rappelDefautMinutes ?? ''}
           onChange={(e) => mettre('rappelDefautMinutes', e.target.value === '' ? null : Number(e.target.value))}
         >
           <option value="">Aucun</option>
@@ -64,7 +51,7 @@ export default function Settings({ onFermer }) {
         <span>Démarrer avec Windows</span>
         <input
           type="checkbox"
-          checked={params.demarrerAvecWindows}
+          checked={Boolean(parametres.demarrerAvecWindows)}
           onChange={(e) => mettre('demarrerAvecWindows', e.target.checked)}
         />
       </label>

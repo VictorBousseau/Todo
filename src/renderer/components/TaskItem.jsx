@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import AddTaskForm from './AddTaskForm'
 
 function formatEcheance(iso) {
   if (!iso) return null
@@ -21,13 +22,19 @@ function classeEcheance(iso) {
   return ''
 }
 
+function formatSnooze(iso) {
+  if (!iso || new Date(iso) <= new Date()) return null
+  return new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+}
+
 export default function TaskItem({ tache, onCocher, onSupprimer, onModifier, onSnooze }) {
-  const [enEdition, setEnEdition] = useState(false)
-  const [titreDraft, setTitreDraft] = useState(tache.titre)
-  const [menuOuvert, setMenuOuvert] = useState(false)
+  const [enEdition, setEnEdition]             = useState(false)   // édition rapide du titre
+  const [editionComplete, setEditionComplete] = useState(false)   // titre, échéance, rappel, description
+  const [titreDraft, setTitreDraft]           = useState(tache.titre)
+  const [menuOuvert, setMenuOuvert]           = useState(false)
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: tache.id })
+    useSortable({ id: tache.id, disabled: editionComplete })
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -42,6 +49,24 @@ export default function TaskItem({ tache, onCocher, onSupprimer, onModifier, onS
     setEnEdition(false)
   }
 
+  if (editionComplete) {
+    return (
+      <div ref={setNodeRef} style={style} className="task-item task-item--edition">
+        <AddTaskForm
+          tacheInitiale={tache}
+          onAjouter={(donnees) => {
+            onModifier(tache.id, donnees)
+            setTitreDraft(donnees.titre.trim())
+            setEditionComplete(false)
+          }}
+          onAnnuler={() => setEditionComplete(false)}
+        />
+      </div>
+    )
+  }
+
+  const snooze = formatSnooze(tache.snoozeJusqua)
+
   return (
     <div
       ref={setNodeRef}
@@ -55,7 +80,7 @@ export default function TaskItem({ tache, onCocher, onSupprimer, onModifier, onS
       <button
         className={`task-item__check ${tache.termine ? 'checked' : ''}`}
         onClick={() => onCocher(tache.id)}
-        title="Marquer comme fait"
+        title={tache.termine ? 'Décocher' : 'Marquer comme fait'}
       >
         {tache.termine ? '✓' : ''}
       </button>
@@ -75,14 +100,23 @@ export default function TaskItem({ tache, onCocher, onSupprimer, onModifier, onS
             }}
           />
         ) : (
-          <span className="task-item__titre" onDoubleClick={() => setEnEdition(true)}>
+          <span className="task-item__titre" onDoubleClick={() => setEnEdition(true)} title={tache.titre}>
             {tache.titre}
           </span>
         )}
 
-        {tache.echeance && (
-          <span className={`task-item__echeance ${classeEcheance(tache.echeance)}`}>
-            {formatEcheance(tache.echeance)}
+        {tache.description && (
+          <span className="task-item__desc" title={tache.description}>{tache.description}</span>
+        )}
+
+        {(tache.echeance || snooze) && (
+          <span className="task-item__meta">
+            {tache.echeance && (
+              <span className={`task-item__echeance ${classeEcheance(tache.echeance)}`}>
+                {formatEcheance(tache.echeance)}
+              </span>
+            )}
+            {snooze && <span className="task-item__snooze">⏰ {snooze}</span>}
           </span>
         )}
       </div>
@@ -98,10 +132,10 @@ export default function TaskItem({ tache, onCocher, onSupprimer, onModifier, onS
         </button>
         {menuOuvert && (
           <div className="task-item__dropdown" onMouseLeave={() => setMenuOuvert(false)}>
-            <button onClick={() => { setEnEdition(true); setMenuOuvert(false) }}>✏ Éditer</button>
-            <button onClick={() => { onSnooze(tache.id, 10); setMenuOuvert(false) }}>⏰ Snooze 10 min</button>
-            <button onClick={() => { onSnooze(tache.id, 60); setMenuOuvert(false) }}>⏰ Snooze 1h</button>
-            <button className="danger" onClick={() => onSupprimer(tache.id)}>🗑 Supprimer</button>
+            <button onClick={() => { setEditionComplete(true); setMenuOuvert(false) }}>✏ Modifier</button>
+            <button onClick={() => { onSnooze(tache.id, 10); setMenuOuvert(false) }}>⏰ Me rappeler dans 10 min</button>
+            <button onClick={() => { onSnooze(tache.id, 60); setMenuOuvert(false) }}>⏰ Me rappeler dans 1h</button>
+            <button className="danger" onClick={() => { setMenuOuvert(false); onSupprimer(tache.id) }}>🗑 Supprimer</button>
           </div>
         )}
       </div>

@@ -4,6 +4,8 @@ release/
 .env
 .claude/
 
-# Garder les artefacts de build dans release/ hors du repo (trop lourds)
-# Pour distribuer : upload manuel sur GitHub Releases
+# Artefacts de build : jamais dans le repo (trop lourds).
+# Distribution : GitHub Releases, via le workflow .github/workflows/release.yml
+*.exe
+*.blockmap
 

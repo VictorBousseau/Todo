@@ -1,19 +1,14 @@
 // Icône system tray avec menu contextuel
 const { Tray, Menu, nativeImage, app } = require('electron')
 const path = require('path')
+const { afficherFenetre, basculerFenetre, ramenerSurEcranVisible } = require('./ecrans')
 
 let tray = null
 
 function creerTray(fenetre) {
-  // Charge l'icône (PNG 16x16 ou 32x32)
-  let icone
-  try {
-    icone = nativeImage.createFromPath(path.join(__dirname, '../../assets/icon.png'))
-    icone = icone.resize({ width: 16, height: 16 })
-  } catch {
-    // Icône vide en fallback
-    icone = nativeImage.createEmpty()
-  }
+  // Icône 512 px réduite à la taille du tray
+  let icone = nativeImage.createFromPath(path.join(__dirname, '../../assets/icon.png'))
+  if (!icone.isEmpty()) icone = icone.resize({ width: 16, height: 16, quality: 'best' })
 
   tray = new Tray(icone)
   tray.setToolTip('Todo Overlay')
@@ -21,13 +16,14 @@ function creerTray(fenetre) {
   const menu = Menu.buildFromTemplate([
     {
       label: 'Afficher / Masquer',
+      click: () => basculerFenetre(fenetre),
+    },
+    {
+      // Secours si la fenêtre est introuvable (écran débranché, etc.)
+      label: "Ramener sur l'écran principal",
       click: () => {
-        if (fenetre.isVisible()) {
-          fenetre.hide()
-        } else {
-          fenetre.show()
-          fenetre.focus()
-        }
+        ramenerSurEcranVisible(fenetre, true)
+        afficherFenetre(fenetre)
       },
     },
     { type: 'separator' },
@@ -40,10 +36,7 @@ function creerTray(fenetre) {
   tray.setContextMenu(menu)
 
   // Double-clic sur l'icône tray → affiche la fenêtre
-  tray.on('double-click', () => {
-    fenetre.show()
-    fenetre.focus()
-  })
+  tray.on('double-click', () => afficherFenetre(fenetre))
 
   return tray
 }

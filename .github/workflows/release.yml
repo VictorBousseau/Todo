@@ -1,0 +1,49 @@
+# Publie l'installeur Windows dans une GitHub Release.
+#
+# Pour sortir une version :
+#   1. mettre à jour "version" dans package.json (ex. npm version 1.2.0 --no-git-tag-version)
+#   2. commit + push
+#   3. git tag v1.2.0 && git push Todo v1.2.0
+# Le workflow vérifie que le tag correspond à package.json, lance les tests,
+# construit l'installeur et crée la release avec le .exe et le .zip en pièces jointes.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write   # nécessaire pour créer la release
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Vérifier que le tag correspond à package.json
+        shell: bash
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version $VERSION de package.json"
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist:win
+
+      - name: Créer la release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.exe release/*.zip \
+            --title "Todo Overlay $GITHUB_REF_NAME" \
+            --generate-notes
